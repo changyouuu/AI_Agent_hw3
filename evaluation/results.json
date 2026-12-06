@@ -1,0 +1,178 @@
+{
+  "scoring": "Exactly one expected fraction, ignoring whitespace; negatives expect none",
+  "total": 12,
+  "before": 5,
+  "after": 12,
+  "cases": [
+    {
+      "id": "F01",
+      "page": 1,
+      "case": "短分式",
+      "expected": "(a+b)/(c)",
+      "before": [
+        "(a+b)/(c)"
+      ],
+      "before_pass": true,
+      "before_ms": 6.385,
+      "after": [
+        "(a+b)/(c)"
+      ],
+      "after_pass": true,
+      "after_ms": 5.982
+    },
+    {
+      "id": "F02",
+      "page": 2,
+      "case": "數字分式",
+      "expected": "(12)/(7)",
+      "before": [
+        "(12)/(7)"
+      ],
+      "before_pass": true,
+      "before_ms": 5.531,
+      "after": [
+        "(12)/(7)"
+      ],
+      "after_pass": true,
+      "after_ms": 5.779
+    },
+    {
+      "id": "F03",
+      "page": 3,
+      "case": "分子較遠",
+      "expected": "(x+1)/(y)",
+      "before": [],
+      "before_pass": false,
+      "before_ms": 5.501,
+      "after": [
+        "(x+1)/(y)"
+      ],
+      "after_pass": true,
+      "after_ms": 6.337
+    },
+    {
+      "id": "F04",
+      "page": 4,
+      "case": "分母較遠",
+      "expected": "(p)/(q+2)",
+      "before": [],
+      "before_pass": false,
+      "before_ms": 5.637,
+      "after": [
+        "(p)/(q+2)"
+      ],
+      "after_pass": true,
+      "after_ms": 5.706
+    },
+    {
+      "id": "F05",
+      "page": 5,
+      "case": "分子下標",
+      "expected": "(x_{i})/(n)",
+      "before": [
+        "(xi)/(n)"
+      ],
+      "before_pass": false,
+      "before_ms": 5.881,
+      "after": [
+        "(x_{i})/(n)"
+      ],
+      "after_pass": true,
+      "after_ms": 5.734
+    },
+    {
+      "id": "F06",
+      "page": 6,
+      "case": "分母上標",
+      "expected": "(a)/(b^{2})",
+      "before": [
+        "(a)/(2)"
+      ],
+      "before_pass": false,
+      "before_ms": 5.87,
+      "after": [
+        "(a)/(b^{2})"
+      ],
+      "after_pass": true,
+      "after_ms": 5.841
+    },
+    {
+      "id": "F07",
+      "page": 7,
+      "case": "細矩形分隔線",
+      "expected": "(m+n)/(k)",
+      "before": [],
+      "before_pass": false,
+      "before_ms": 5.598,
+      "after": [
+        "(m+n)/(k)"
+      ],
+      "after_pass": true,
+      "after_ms": 5.983
+    },
+    {
+      "id": "F08",
+      "page": 8,
+      "case": "較大字型",
+      "expected": "(r+4)/(z)",
+      "before": [],
+      "before_pass": false,
+      "before_ms": 5.558,
+      "after": [
+        "(r+4)/(z)"
+      ],
+      "after_pass": true,
+      "after_ms": 5.676
+    },
+    {
+      "id": "N01",
+      "page": 9,
+      "case": "純正文",
+      "expected": null,
+      "before": [],
+      "before_pass": true,
+      "before_ms": 6.341,
+      "after": [],
+      "after_pass": true,
+      "after_ms": 8.03
+    },
+    {
+      "id": "N02",
+      "page": 10,
+      "case": "只有底線",
+      "expected": null,
+      "before": [],
+      "before_pass": true,
+      "before_ms": 5.505,
+      "after": [],
+      "after_pass": true,
+      "after_ms": 6.772
+    },
+    {
+      "id": "N03",
+      "page": 11,
+      "case": "長表格分隔線",
+      "expected": null,
+      "before": [],
+      "before_pass": true,
+      "before_ms": 5.652,
+      "after": [],
+      "after_pass": true,
+      "after_ms": 6.038
+    },
+    {
+      "id": "N04",
+      "page": 12,
+      "case": "偏離水平對齊",
+      "expected": null,
+      "before": [
+        "(x)/(y)"
+      ],
+      "before_pass": false,
+      "before_ms": 6.181,
+      "after": [],
+      "after_pass": true,
+      "after_ms": 5.576
+    }
+  ]
+}

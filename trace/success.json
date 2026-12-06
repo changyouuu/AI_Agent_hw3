@@ -1,30 +1,30 @@
 {
   "analysis": [
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "PDF Processing",
       "tool": "extract_page",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.016,
       "calls": 0,
       "page": 1,
       "columns": 1,
       "blocks": 2
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "PDF Processing",
       "tool": "extract_page",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.016,
       "calls": 0,
       "page": 2,
       "columns": 2,
       "blocks": 5
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Controller",
       "tool": "locate_by_heading",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 0,
       "fragments": [
         {
@@ -34,10 +34,10 @@
       ]
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Retrieval",
       "tool": "keyword_and_tfidf",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 0,
       "scope": "方法章節",
       "fragments": [
@@ -48,18 +48,18 @@
       ]
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Method Analysis",
       "tool": "steps",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 1,
       "status": "fixture"
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Evidence Verification",
       "tool": "check_quote",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 1,
       "label": "0.what",
       "id": 4,
@@ -68,20 +68,20 @@
       "reason": "source_found"
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Evidence Verification",
       "tool": "check_quote",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 1,
       "label": "0.why",
       "exact": false,
       "reason": "missing"
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Evidence Verification",
       "tool": "check_quote",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 1,
       "label": "0.how",
       "id": 4,
@@ -90,18 +90,18 @@
       "reason": "source_found"
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Evidence Verification",
       "tool": "check_support",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 2,
       "status": "fixture"
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Evidence Verification",
       "tool": "support_result",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 2,
       "checked": [
         "0.what",
@@ -113,10 +113,10 @@
       ]
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Retrieval",
       "tool": "keyword_and_tfidf",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 2,
       "scope": "同篇全文",
       "fragments": [
@@ -151,18 +151,18 @@
       ]
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Method Analysis",
       "tool": "repair_steps",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 3,
       "status": "fixture"
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Evidence Verification",
       "tool": "check_quote",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 3,
       "label": "0.why",
       "id": 2,
@@ -171,18 +171,18 @@
       "reason": "source_found"
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Evidence Verification",
       "tool": "check_support",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 4,
       "status": "fixture"
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Evidence Verification",
       "tool": "support_result",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 4,
       "checked": [
         "0.why"
@@ -192,10 +192,10 @@
       ]
     },
     {
-      "task": "4028a40f59a64bb9a8537175a6bda68d",
+      "task": "76468be081874becb2e47dae7d063214",
       "agent": "Controller",
       "tool": "stop",
-      "elapsed_s": 0.015,
+      "elapsed_s": 0.031,
       "calls": 4,
       "reason": "方法整理完成",
       "verified_steps": 1
@@ -203,7 +203,7 @@
   ],
   "followup": [
     {
-      "task": "d5d237ffcb034726b809f1c11e100dd2",
+      "task": "5086717c71a742409cd8fc8dea8bc4e7",
       "agent": "Retrieval",
       "tool": "keyword_and_tfidf",
       "elapsed_s": 0.0,
@@ -225,7 +225,7 @@
       ]
     },
     {
-      "task": "d5d237ffcb034726b809f1c11e100dd2",
+      "task": "5086717c71a742409cd8fc8dea8bc4e7",
       "agent": "Method Analysis",
       "tool": "answer",
       "elapsed_s": 0.0,
@@ -233,7 +233,7 @@
       "status": "fixture"
     },
     {
-      "task": "d5d237ffcb034726b809f1c11e100dd2",
+      "task": "5086717c71a742409cd8fc8dea8bc4e7",
       "agent": "Retrieval",
       "tool": "keyword_and_tfidf",
       "elapsed_s": 0.0,
@@ -247,7 +247,7 @@
       ]
     },
     {
-      "task": "d5d237ffcb034726b809f1c11e100dd2",
+      "task": "5086717c71a742409cd8fc8dea8bc4e7",
       "agent": "Method Analysis",
       "tool": "answer",
       "elapsed_s": 0.0,
@@ -255,7 +255,7 @@
       "status": "fixture"
     },
     {
-      "task": "d5d237ffcb034726b809f1c11e100dd2",
+      "task": "5086717c71a742409cd8fc8dea8bc4e7",
       "agent": "Evidence Verification",
       "tool": "check_quote",
       "elapsed_s": 0.0,
@@ -267,7 +267,7 @@
       "reason": "source_found"
     },
     {
-      "task": "d5d237ffcb034726b809f1c11e100dd2",
+      "task": "5086717c71a742409cd8fc8dea8bc4e7",
       "agent": "Evidence Verification",
       "tool": "check_support",
       "elapsed_s": 0.0,
@@ -275,7 +275,7 @@
       "status": "fixture"
     },
     {
-      "task": "d5d237ffcb034726b809f1c11e100dd2",
+      "task": "5086717c71a742409cd8fc8dea8bc4e7",
       "agent": "Evidence Verification",
       "tool": "support_result",
       "elapsed_s": 0.0,
@@ -288,7 +288,7 @@
       ]
     },
     {
-      "task": "d5d237ffcb034726b809f1c11e100dd2",
+      "task": "5086717c71a742409cd8fc8dea8bc4e7",
       "agent": "Controller",
       "tool": "stop",
       "elapsed_s": 0.0,

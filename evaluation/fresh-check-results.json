@@ -64,7 +64,12 @@
       "reference": "f(σ(ÂX)−σ(Â^{2}X))",
       "before": [],
       "before_pass": false,
-      "after": [],
+      "after": [
+        {
+          "text": "查看公式原圖",
+          "needs_review": true
+        }
+      ],
       "after_pass": false
     }
   ],

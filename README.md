@@ -4,7 +4,7 @@
 
 ## 從零啟動（Windows）
 
-1. 將 ZIP 解壓到新的資料夾。進入內層的 PaperLens，應可看到 start.ps1、app.py 和 sample.pdf。
+1. 將 ZIP 解壓到新的資料夾。進入含有 start.ps1、app.py 和 sample.pdf 的專案目錄。
 2. 在檔案總管的網址列輸入 powershell 並按 Enter。
 3. 執行下方指令。第一次會用 Python 3.12 建立專用環境並安裝依賴。如果尚未安裝 Python 3.12，先執行 py install 3.12。
 
@@ -25,11 +25,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
 
 閱讀期刊可切到「原文閱讀」，依 PDF 實際頁碼查看擷取文字與原頁。文字型雙欄 PDF 會嘗試依欄位排序，表格、圖片和數學符號仍可對照原頁。使用方法分析時，系統也可從如 `IV. THE PROPOSED FRAMEWORK: …` 的羅馬數字章節定位方法。
 
-公式索引中的「編號原圖」可開啟含公式編號的 PDF 裁切圖。公式若跨行或接近頁底，可以切換至整頁。此版本仍需要 PDF 有文字層，影像掃描頁目前可核對原頁，無法用 OCR 轉錄。
+公式索引中的「編號原圖」可開啟含公式編號的 PDF 裁切圖。公式若跨行或接近頁底，可以切換至整頁。混合型 PDF 可查看其中的掃描頁原圖。整份沒有文字層的 PDF 會在匯入時提示，這版沒有 OCR。
 
 「公式與原頁」會建立整篇 PDF 的公式候選索引。可輸入符號、算式片段或可辨識的公式編號。選取候選後，左側顯示擷取文字，右側顯示原始裁切圖，可勾選「顯示整頁」。也可以直接指定頁碼。上下標、分式和公式號碼採版面規則偵測。遇到複雜跨行公式、特殊字型或未偵測到的算式，請以原頁核對。
 
-方法分析使用 PDF Processing、Retrieval、Method Analysis、Evidence Verification 和 Controller。檢索限當篇論文，每次最多 8 片段。模型產生的說明須通過引文原文核對與語意檢查。方法分析的預算為 300 秒及 12 次模型呼叫，追問為 120 秒及 6 次呼叫。
+方法分析使用 PDF Processing、Retrieval、Method Analysis、Evidence Verification 和 Controller。檢索限當篇論文，採關鍵詞與程式內的 TF-IDF，每次最多 8 片段。模型產生的說明須通過引文原文核對與語意檢查。方法分析的預算為 600 秒及 12 次模型呼叫，追問為 120 秒及 6 次呼叫。600 秒是期刊實測後調整的停止上限。
 
 ## Podman（Windows / WSL 2）
 
@@ -164,3 +164,13 @@ python evaluation/compare_holdout.py --sgc SGC.pdf --mixhop MixHop.pdf --previou
 ~~~powershell
 python evaluation/compare_holdout.py --sgc SGC.pdf --mixhop MixHop.pdf --fresh --previous-build
 ~~~
+
+### 期刊版定位與原圖回查
+
+DMGCRL 第 5 頁可依雙欄閱讀，第 6 頁可定位方法章節。FeCoGraph 第 5 頁的跨行章節標題會先按欄位、行距與置中位置合併，再判定是否為方法。匯入過的舊論文可按「重新擷取並分析」更新解析。DMGCRL 式 (1)–(3) 的候選文字仍缺少部分結構，可從公式編號開啟原圖。
+
+~~~powershell
+python evaluation/verify_journal.py --dmgcrl "DMGCRL 原始英文版.pdf" --fecograph "FeCoGraph 原始英文版.pdf"
+~~~
+
+`evaluation/journal-results.json` 附有受測版本的 SHA-256。六項檢查衡量章節定位、欄數與部分算式的可回查性。完整公式的成績請查看各公式比較測試。原始期刊 PDF 請由測試者自行取得。

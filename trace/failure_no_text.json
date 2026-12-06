@@ -1,6 +1,6 @@
 [
   {
-    "task": "4e8ada3c6e1d45cc8254356286212ba1",
+    "task": "ce4c22b8124d4dc0aca6009a586ce641",
     "agent": "PDF Processing",
     "tool": "extract_page",
     "elapsed_s": 0.0,
@@ -10,7 +10,7 @@
     "blocks": 0
   },
   {
-    "task": "4e8ada3c6e1d45cc8254356286212ba1",
+    "task": "ce4c22b8124d4dc0aca6009a586ce641",
     "agent": "Controller",
     "tool": "stop",
     "elapsed_s": 0.0,

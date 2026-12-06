@@ -1,6 +1,6 @@
 [
   {
-    "task": "64afd5449db74648985cc78a25b72758",
+    "task": "bd729846399c45fa8fc6599afd87e422",
     "agent": "Retrieval",
     "tool": "keyword_and_tfidf",
     "elapsed_s": 0.0,
@@ -22,7 +22,7 @@
     ]
   },
   {
-    "task": "64afd5449db74648985cc78a25b72758",
+    "task": "bd729846399c45fa8fc6599afd87e422",
     "agent": "Method Analysis",
     "tool": "answer",
     "elapsed_s": 0.0,
@@ -30,7 +30,7 @@
     "status": "fixture"
   },
   {
-    "task": "64afd5449db74648985cc78a25b72758",
+    "task": "bd729846399c45fa8fc6599afd87e422",
     "agent": "Retrieval",
     "tool": "keyword_and_tfidf",
     "elapsed_s": 0.0,
@@ -44,7 +44,7 @@
     ]
   },
   {
-    "task": "64afd5449db74648985cc78a25b72758",
+    "task": "bd729846399c45fa8fc6599afd87e422",
     "agent": "Method Analysis",
     "tool": "answer",
     "elapsed_s": 0.0,
@@ -52,7 +52,7 @@
     "status": "fixture"
   },
   {
-    "task": "64afd5449db74648985cc78a25b72758",
+    "task": "bd729846399c45fa8fc6599afd87e422",
     "agent": "Evidence Verification",
     "tool": "check_quote",
     "elapsed_s": 0.0,
@@ -64,7 +64,7 @@
     "reason": "source_found"
   },
   {
-    "task": "64afd5449db74648985cc78a25b72758",
+    "task": "bd729846399c45fa8fc6599afd87e422",
     "agent": "Evidence Verification",
     "tool": "check_support",
     "elapsed_s": 0.0,
@@ -72,7 +72,7 @@
     "status": "fixture"
   },
   {
-    "task": "64afd5449db74648985cc78a25b72758",
+    "task": "bd729846399c45fa8fc6599afd87e422",
     "agent": "Evidence Verification",
     "tool": "support_result",
     "elapsed_s": 0.0,
@@ -83,7 +83,7 @@
     "supported": []
   },
   {
-    "task": "64afd5449db74648985cc78a25b72758",
+    "task": "bd729846399c45fa8fc6599afd87e422",
     "agent": "Controller",
     "tool": "stop",
     "elapsed_s": 0.0,

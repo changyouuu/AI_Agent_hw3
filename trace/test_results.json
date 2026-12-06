@@ -27,7 +27,7 @@
       "columns": 2,
       "status": "pass",
       "analysis_calls": 4,
-      "analysis_s": 0.015,
+      "analysis_s": 0.031,
       "followup_calls": 3,
       "followup_s": 0.0
     },
@@ -36,7 +36,7 @@
       "columns": 2,
       "status": "pass",
       "analysis_calls": 4,
-      "analysis_s": 0.015,
+      "analysis_s": 0.016,
       "followup_calls": 3,
       "followup_s": 0.0
     }

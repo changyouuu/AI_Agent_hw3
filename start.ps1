@@ -10,7 +10,7 @@ if (-not (Test-Path -LiteralPath $python)) {
 
 # Missing packages must produce only an exit code. Windows PowerShell can
 # treat native stderr as a terminating error before this branch runs.
-& $python -c 'import importlib.util, sys; sys.exit(0 if all(importlib.util.find_spec(name) for name in sys.argv[1:]) else 1)' streamlit pdfplumber
+& $python -c 'import importlib.metadata as m, sys; p=[line.strip().split(chr(61)*2) for line in open(sys.argv[1],encoding=''utf-8'') if chr(61)*2 in line]; d={x.metadata[''Name''].lower():x.version for x in m.distributions()}; sys.exit(0 if all(d.get(n.lower())==v for n,v in p) else 1)' requirements.txt
 if ($LASTEXITCODE -ne 0) {
     & $python -m pip install --only-binary=:all: -r requirements.txt
     if ($LASTEXITCODE -ne 0) {

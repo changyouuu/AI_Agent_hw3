@@ -8,6 +8,8 @@ import uuid
 from collections import Counter
 from contextlib import closing, contextmanager
 from io import BytesIO
+from http.client import HTTPException
+from opencc import OpenCC
 from math import log, sqrt
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -16,6 +18,7 @@ from urllib.request import Request, urlopen
 import pdfplumber
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 from pdfminer.pdfparser import PDFSyntaxError
+from pdfplumber.utils.exceptions import PdfminerException
 
 
 MISSING = "目前未找到原文明確說明"
@@ -46,7 +49,8 @@ LEARNING_METHOD = re.compile(r"\b(?:contrastive|federated|representation|reinfor
 LETTER_HEADING = re.compile(r"^[A-H]\.\s+[A-Z][^.:=]{4,85}$")
 TABLE_CAPTION = re.compile(r"^\s*(?:table|fig(?:ure)?\.)\s+[IVX\d]", re.I)
 PARSE_VERSION = 5
-ANALYSIS_VERSION = 2
+ANALYSIS_VERSION = 4
+TRADITIONAL = OpenCC("s2t")
 HAN = re.compile(r"[\u3400-\u9fff]")
 INPUT_SPLIT = re.compile(r"(?:將|把)(?:原始)?(?:資料包|封包|資料|影像|文件)(?:分為|分成|切成|切分)")
 REPRESENTATION = re.compile(r"佔位|占位|特徵|向量|緩衝|欄位|表示|placeholder|feature|vector|slot", re.I)
@@ -55,7 +59,8 @@ EVALUATION_CLAIM = re.compile(r"(?:評估|比較|量測).{0,24}(?:表現|效能|
 
 def chinese_statement(text):
     count = len(HAN.findall(text))
-    return count >= 4 and count * 4 >= len(re.findall(r"[A-Za-z]", text))
+    return (count >= 4 and count * 4 >= len(re.findall(r"[A-Za-z]", text))
+            and TRADITIONAL.convert(text) == text)
 REASON_QUESTION = re.compile(r"為什麼|為何|原因|理由|用意|目的|\bwhy\b|\brationale\b", re.I)
 REASON_EVIDENCE = re.compile(
     r"\b(?:because|due to|in order to|so that|therefore|thus|motivated by|"
@@ -86,13 +91,26 @@ class TaskError(Exception):
 
 
 class Budget:
-    def __init__(self, seconds, calls):
+    def __init__(self, seconds, calls, *, parent_task_id=None):
         self.start = time.monotonic()
         self.deadline = self.start + seconds
         self.limit = calls
         self.calls = 0
         self.id = uuid.uuid4().hex
         self.trace = []
+        self.parent_task_id = parent_task_id
+        if parent_task_id:
+            self.record("Controller", "resume", parent_task_id=parent_task_id, remaining_seconds=seconds, remaining_calls=calls)
+
+    def available(self):
+        return self.calls < self.limit and time.monotonic() < self.deadline
+
+    def exhausted_reason(self):
+        if time.monotonic() >= self.deadline:
+            return "已達處理時間上限"
+        if self.calls >= self.limit:
+            return "已達模型呼叫上限"
+        return ""
 
     def record(self, agent, tool, **details):
         self.trace.append(dict(task=self.id, agent=agent, tool=tool,
@@ -108,8 +126,13 @@ class Budget:
 
 class PDFProcessing:
     def read_page(self, raw, number):
-        with pdfplumber.open(BytesIO(raw)) as pdf:
-            return self.blocks(pdf.pages[number - 1])
+        try:
+            with pdfplumber.open(BytesIO(raw)) as pdf:
+                if not 1 <= number <= len(pdf.pages):
+                    raise TaskError("指定 PDF 頁碼不存在")
+                return self.blocks(pdf.pages[number - 1])
+        except (PdfminerException, PDFSyntaxError, ValueError, OSError, IndexError) as error:
+            raise TaskError("無法解析指定 PDF 頁面") from error
 
     def parse(self, raw, budget):
         if len(raw) > 30 * 1024**2:
@@ -151,10 +174,18 @@ class PDFProcessing:
                                                text=block[offset:offset + 850], formula=formula,
                                                method=method, heading=bool(len(lines) == 1 and heading(block))))
                     page.close()
+                    budget.remaining()
         except PDFPasswordIncorrect as error:
             raise TaskError("目前不支援加密 PDF") from error
-        except (PDFSyntaxError, ValueError, OSError) as error:
+        except PdfminerException as error:
+            # pdfplumber wraps pdfminer exceptions (including password failures).
+            cause = error.__cause__ or error.__context__ or (error.args[0] if error.args else None)
+            if isinstance(cause, PDFPasswordIncorrect):
+                raise TaskError("目前不支援加密 PDF") from error
             raise TaskError("PDF 無法解析，請確認檔案完整") from error
+        except (PDFSyntaxError, ValueError, OSError, IndexError) as error:
+            raise TaskError("PDF 無法解析，請確認檔案完整") from error
+        budget.remaining()
         if not chunks:
             raise TaskError("整份 PDF 無可用文字，可能是掃描型 PDF")
         return dict(chunks=chunks, warnings=warnings, page_count=page_count, parse_version=PARSE_VERSION)
@@ -386,6 +417,8 @@ class CloudModel:
                 with urlopen(request, timeout=timeout) as response:
                     result = json.load(response)
                 budget.remaining()
+                if not isinstance(result, dict):
+                    raise ValueError("expected response object")
                 if self.ollama:
                     usage = dict(prompt_tokens=result.get("prompt_eval_count"),
                                  completion_tokens=result.get("eval_count"))
@@ -404,7 +437,7 @@ class CloudModel:
                     raise TaskError("API 額度或速率受限，請稍後再試") from error
                 if error.code not in (408, 500, 502, 503, 504):
                     raise TaskError(f"模型服務回傳 HTTP {error.code}") from error
-            except (URLError, TimeoutError):
+            except (URLError, TimeoutError, HTTPException, OSError):
                 budget.record(role, task, status="connection_error", attempt=attempt + 1)
             except (ValueError, KeyError, IndexError, TypeError) as error:
                 details = result if isinstance(result, dict) else {}
@@ -434,7 +467,7 @@ class EvidenceVerification:
     def __init__(self, model):
         self.model = model
 
-    def verify(self, candidates, excerpts, budget, *, question=None, context=None):
+    def verify(self, candidates, excerpts, budget, *, question=None, context=None, selected_step=None):
         by_id = {c["id"]: c for c in excerpts}
         valid = {}
         for label, claim in candidates.items():
@@ -456,6 +489,10 @@ class EvidenceVerification:
                           exact=exact, reason=("source_found" if exact else
                               "unknown_source_id" if excerpt is None else "invalid_statement_or_quote"))
             if exact:
+                converted = TRADITIONAL.convert(statement)
+                if converted != statement:
+                    budget.record("Evidence Verification", "normalize_traditional", label=label)
+                statement = converted
                 if re.search(r"\(cid:\d+\)|�", statement):
                     budget.record("Evidence Verification", "check_formula_text", label=label,
                                   page=excerpt["page"], status="unresolved_pdf_glyph")
@@ -493,10 +530,10 @@ class EvidenceVerification:
             '若有 step_what，why 或 how 必須解釋同一步驟，不接受其他步驟的理由或做法。'
             'why 或詢問原因的題目，quote 須明示同一操作及其理由；'
             '設定、前提、相近名詞、其他操作的理由均不可當作答案。'
-            '若有 question，改述問題不算回答。缺少直接支持、僅部分支持、'
+            '若有 question，先依 selected_step 理解問題中的「這一步」「這樣做」，需核對同一步驟、同一對象與操作；拒絕其他步驟的理由或做法。改述問題不算回答。缺少直接支持、僅部分支持、'
             '推測和公式推導一律排除。可以回傳空陣列 {"supported":[]}。',
             {label: dict({k: claim[k] for k in ("text", "quote", "section", "formula")},
-                         **({"question": question} if question else {}),
+                         **({"question": question, "selected_step": selected_step} if question else {}),
                          **({"step_what": context[label.split(".")[0]]}
                             if context and label.endswith((".how", ".why"))
                             and label.split(".")[0] in context else {}))
@@ -508,6 +545,28 @@ class EvidenceVerification:
         budget.record("Evidence Verification", "support_result", checked=list(valid),
                       supported=[label for label in valid if label in supported])
         return {label: claim for label, claim in valid.items() if label in supported}
+
+
+def accepted_counts(steps):
+    """Count only displayed, post-verification claims, not model candidates."""
+    return {field: sum(isinstance(step.get(field), dict) and bool(step[field])
+                       for step in steps if isinstance(step, dict) and step.get("what"))
+            for field in ("what", "why", "how")}
+
+
+def analysis_summary(paper, result):
+    """Derive export and display metrics from the same saved result snapshot."""
+    steps = result.get("steps", [])
+    evidence_by_step = [
+        {field: {"pdf_page": step[field]["page"], "fragment_id": step[field]["id"]}
+         for field in ("what", "why", "how") if isinstance(step.get(field), dict) and step[field]}
+        for step in steps if isinstance(step, dict) and step.get("what")]
+    return dict(paper_sha256=paper, analysis_task_id=result.get("analysis_task_id"),
+                analysis_version=result.get("analysis_version"),
+                model=result.get("model"), parent_task_id=result.get("parent_task_id"),
+                metric="Post-verification accepted fields, not human-verified accuracy.",
+                accepted_counts=accepted_counts(steps), evidence_by_step=evidence_by_step,
+                method_pages=sorted({c["page"] for c in result.get("locations", [])}))
 
 
 class Controller:
@@ -537,16 +596,41 @@ class Controller:
             {f"location_{i}": claim for i, claim in enumerate(items(result, "locations")[:8])},
             excerpts, budget).values())
 
+    def _result(self, budget, locations, steps, issues, needs_range=False):
+        exhausted = budget.exhausted_reason()
+        if exhausted and exhausted not in issues:
+            issues.append(exhausted)
+        needs_range = bool(needs_range and budget.available())
+        counts = accepted_counts(steps)
+        budget.record("Controller", "wait_for_range" if needs_range else "stop",
+                      reason=issues or "方法整理完成", verified_steps=len(steps),
+                      accepted_counts=counts)
+        return dict(locations=locations, steps=steps, issues=issues, needs_range=needs_range,
+                    analysis_task_id=budget.id, parent_task_id=budget.parent_task_id,
+                    model=getattr(self.model, "model", None),
+                    accepted_counts=counts, analysis_version=ANALYSIS_VERSION,
+                    remaining_calls=max(0, budget.limit-budget.calls),
+                    remaining_seconds=max(0, budget.deadline-time.monotonic()))
+
     def analyze(self, document, budget, *, allowed=None, hint="", retry=False):
+        budget.record("Controller", "start_analysis", model=getattr(self.model, "model", None),
+                      restriction=sorted(allowed) if allowed is not None else None, retry=retry)
+        try:
+            if not budget.available():
+                raise TaskError(budget.exhausted_reason())
+            return self._analyze(document, budget, allowed=allowed, hint=hint, retry=retry)
+        except TaskError as error:
+            return self._result(budget, [], [], [str(error)])
+
+    def _analyze(self, document, budget, *, allowed=None, hint="", retry=False):
         retrieval = Retrieval(document["chunks"])
         locations = self.locate(retrieval, budget, allowed, hint)
         if not locations:
-            reason = "指定範圍內仍找不到可驗證的方法原文" if retry else "請指定章節或 PDF 頁碼後再試一次"
-            budget.record("Controller", "stop" if retry else "wait_for_range", reason=reason)
-            return dict(locations=[], steps=[], issues=[reason], needs_range=not retry,
-                        analysis_version=ANALYSIS_VERSION,
-                        remaining_calls=budget.limit - budget.calls,
-                        remaining_seconds=max(0, budget.deadline - time.monotonic()))
+            can_retry = not retry and budget.available()
+            reason = ("指定範圍內仍找不到可驗證的方法原文" if retry else
+                      "請指定章節或 PDF 頁碼後再試一次" if can_retry else
+                      "找不到可驗證的方法原文，任務已停止")
+            return self._result(budget, [], [], [reason], needs_range=can_retry)
         ids = {c["id"] for c in locations}
         sections = {c["section"] for c in locations if c["section"] != "未辨識章節"}
         structural = any(c.get("heading") and method_heading(c["quote"]) for c in locations)
@@ -571,56 +655,104 @@ class Controller:
             '缺乏依據的欄位填 null。',
             {"excerpts": excerpts}, budget,
         )
-        candidates = [s if isinstance(s, dict) else {} for s in items(generated, "steps")[:8]]
         fields = ("what", "why", "how")
-        context = {str(i): step["what"]["text"] for i, step in enumerate(candidates)
-                   if isinstance(step.get("what"), dict) and isinstance(step["what"].get("text"), str)}
-        verified = self.verify.verify(
-            {f"{i}.{field}": step.get(field) for i, step in enumerate(candidates) for field in fields},
-            excerpts, budget, context=context,
-        )
         issues = []
+        # When a user supplies a range, What/How must remain inside it even
+        # in the empty-candidate fallback. With a reliable method heading,
+        # What/How also remain within the located method sections.
+        method_scope = (local if structural else allowed)
+        def extract_candidates(response):
+            return [step if isinstance(step, dict) else {} for step in items(response, "steps")[:8]]
+
+        def context_of(steps):
+            return {str(i): step["what"]["text"] for i, step in enumerate(steps)
+                    if isinstance(step.get("what"), dict) and isinstance(step["what"].get("text"), str)}
+
+        def restrict(claims):
+            scoped = {}
+            for key, claim in claims.items():
+                source = claim.get("id") if isinstance(claim, dict) else None
+                if (method_scope is not None and key.endswith((".what", ".how"))
+                        and type(source) is int and source not in method_scope):
+                    budget.record("Controller", "limit_step_to_method", label=key, id=source)
+                else:
+                    scoped[key] = claim
+            return scoped
+
+        def verify_candidates(steps, evidence):
+            fields_to_check = restrict({f"{i}.{field}": step.get(field)
+                                        for i, step in enumerate(steps) for field in fields})
+            return self.verify.verify(fields_to_check, evidence, budget, context=context_of(steps))
+
+        candidates = extract_candidates(generated)
+        verified = verify_candidates(candidates, excerpts)
         missing = {f"{i}.{field}": step.get(field) for i, step in enumerate(candidates)
                    for field in fields if f"{i}.{field}" not in verified}
         if not candidates:
             budget.record("Method Analysis", "validate_steps", status="empty",
                           returned_count=len(items(generated, "steps")))
-        if missing or not candidates:
+        if (missing or not candidates) and budget.available():
             query = METHOD + " rationale motivation because in order to " + " ".join(
                 c["quote"] for k, c in verified.items() if k.endswith(".what"))
             try:
-                expanded = retrieval.search(query, budget, scope="同篇全文",
-                                            preferred=[c["id"] for c in excerpts[:3]])
                 if not candidates:
-                    retry = self.analysis.generate(
+                    expanded = retrieval.search(query, budget,
+                                                scope="指定方法範圍（空步驟重試）" if method_scope is not None else "同篇全文",
+                                                allowed=method_scope,
+                                                preferred=[c["id"] for c in excerpts[:3]])
+                    regenerated = self.analysis.generate(
                         "steps", '整理最多 8 步。輸出 steps 陣列，每步含 what、why、how。'
                         '每欄填 ' + CLAIM + '，缺乏原文的 why 或 how 填 null。',
-                        {"excerpts": expanded}, budget,
-                    )
-                    candidates = [s for s in items(retry, "steps")[:8] if isinstance(s, dict)]
-                    verified = self.verify.verify(
-                        {f"{i}.{f}": s.get(f) for i, s in enumerate(candidates) for f in fields},
-                        expanded, budget, context={
-                            str(i): s["what"]["text"] for i, s in enumerate(candidates)
-                            if isinstance(s.get("what"), dict) and isinstance(s["what"].get("text"), str)})
+                        {"excerpts": expanded}, budget)
+                    candidates = extract_candidates(regenerated)
+                    verified = verify_candidates(candidates, expanded)
                 else:
+                    expanded = retrieval.search(query, budget, scope="同篇全文（補足欄位，Why 可跨章）",
+                                                preferred=[c["id"] for c in excerpts[:3]])
                     repaired = self.analysis.generate(
                         "repair_steps", '只補足 missing 中有明確依據的欄位，步驟編號保持一致。'
                         '所有 text 以完整繁體中文句子書寫，保留必要英文專有名詞。'
-                        '輸出 {"claims":{"0.why":' + CLAIM + '}}。理由必須由作者明示。',
+                        'What、How 必須位於方法範圍；Why 必須由作者明示。'
+                        '輸出 {"claims":{"0.why":' + CLAIM + '}}。',
                         {"missing": list(missing), "steps": candidates, "excerpts": expanded}, budget,
                     ).get("claims")
                     if isinstance(repaired, dict):
-                        patches = {}
-                        for key in missing:
-                            claim = repaired.get(key)
-                            source = claim.get("id") if isinstance(claim, dict) else None
-                            if structural and not key.endswith(".why") and type(source) is int and source not in local:
-                                budget.record("Controller", "limit_step_to_method", label=key, id=source)
-                                continue
-                            patches[key] = claim
-                        verified.update(self.verify.verify(
-                            patches, expanded, budget, context=context))
+                        patches = restrict({key: repaired.get(key) for key in missing})
+                        # Verify repaired What first. Why/How tied to a rejected
+                        # What are invalidated regardless of whether the repair succeeds.
+                        what_patches = {key: claim for key, claim in patches.items() if key.endswith(".what")
+                                        and isinstance(claim, dict)}
+                        repaired_what = {}
+                        if what_patches:
+                            repaired_what = self.verify.verify(what_patches, expanded, budget)
+                        verified.update(repaired_what)
+                        # Resolve current, accepted What, never the rejected draft.
+                        actual_context = {key.split(".")[0]: claim["text"] for key, claim in verified.items()
+                                          if key.endswith(".what")}
+                        reconsider = {}
+                        for key, claim in repaired_what.items():
+                            i = key.split(".")[0]
+                            for field in ("why", "how"):
+                                label = f"{i}.{field}"
+                                old = verified.pop(label, None)
+                                patch = patches.get(label)
+                                # Existing supported fields need rechecking against
+                                # the newly accepted What even if not missing.
+                                reconsider[label] = patch if isinstance(patch, dict) else old
+                            budget.record("Controller", "invalidate_dependent_fields", step=int(i)+1)
+                        # Re-check missing dependent fields only for an accepted What.
+                        for key, claim in patches.items():
+                            if key.endswith((".why", ".how")) and key.split(".")[0] in actual_context:
+                                if key not in reconsider:
+                                    reconsider[key] = claim
+                        dependent = restrict({key: claim for key, claim in reconsider.items()
+                                              if isinstance(claim, dict)})
+                        all_evidence = list({c["id"]: c for c in [*excerpts, *expanded]}.values())
+                        if dependent and budget.available():
+                            verified.update(self.verify.verify(dependent, all_evidence, budget,
+                                                               context=actual_context))
+                        elif dependent:
+                            issues.append("What 修正後預算不足，略過未重新查核的 Why／How。")
             except TaskError as error:
                 issues.append(str(error))
         steps = []
@@ -638,19 +770,15 @@ class Controller:
                 issues.append(f"候選步驟 {i + 1} 缺少可驗證的 What，已略過")
         if not candidates:
             issues.append("未產生方法步驟候選")
-        remaining_calls = budget.limit - budget.calls
-        remaining_seconds = max(0, budget.deadline - time.monotonic())
-        needs_range = not steps and not retry and remaining_calls > 0 and remaining_seconds > 0
+        needs_range = not steps and not retry and budget.available()
         if not steps:
             issues.insert(0, "沒有通過繁中與方法原文檢查的步驟。"
                           + ("可指定章節或頁碼重試一次。" if needs_range else ""))
-        budget.record("Controller", "wait_for_range" if needs_range else "stop",
-                      reason=issues or "方法整理完成", verified_steps=len(steps))
-        return dict(locations=locations, steps=steps, issues=issues, needs_range=needs_range,
-                    analysis_version=ANALYSIS_VERSION, remaining_calls=remaining_calls,
-                    remaining_seconds=remaining_seconds)
+        return self._result(budget, locations, steps, issues, needs_range=needs_range)
 
     def answer(self, document, result, step, question, budget):
+        budget.record("Controller", "start_followup", analysis_task_id=result.get("analysis_task_id"),
+                      step_fragment_id=step["what"]["id"], question=question)
         sources = [c for c in step.values() if c]
         ids = {c["id"] for c in sources}
         method_ids = {step[key]["id"] for key in ("what", "how") if step.get(key)}
@@ -682,7 +810,8 @@ class Controller:
                      "confirmed": confirmed, "excerpts": excerpts}, budget,
                 )
                 claims = {str(i): c for i, c in enumerate(items(generated, "claims")[:8])}
-                passed = self.verify.verify(claims, excerpts, budget, question=question)
+                passed = self.verify.verify(claims, excerpts, budget, question=question,
+                                            selected_step=step["what"]["text"])
                 for claim in passed.values():
                     if claim not in confirmed:
                         confirmed.append(claim)
@@ -706,19 +835,106 @@ def items(result, key):
 
 
 class History:
+    """Single-user SQLite store; new analysis/chat snapshots and traces commit together."""
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = self.root / "history.sqlite3"
         with self.connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, name TEXT, parsed TEXT, result TEXT)")
-            db.execute("CREATE TABLE IF NOT EXISTS chats (paper TEXT, step INTEGER, question TEXT, answer TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS chats (paper TEXT, step INTEGER, question TEXT, answer TEXT, analysis_task TEXT, task_id TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS traces (id TEXT PRIMARY KEY, paper TEXT, events TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS analysis_runs (id TEXT PRIMARY KEY, paper TEXT NOT NULL, result TEXT NOT NULL)")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(chats)")}
+            if "analysis_task" not in columns:
+                db.execute("ALTER TABLE chats ADD COLUMN analysis_task TEXT")
+            if "task_id" not in columns:
+                db.execute("ALTER TABLE chats ADD COLUMN task_id TEXT")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS chats_task_id ON chats(task_id)")
+            db.execute("CREATE INDEX IF NOT EXISTS chats_paper ON chats(paper, analysis_task)")
+            db.execute("CREATE INDEX IF NOT EXISTS traces_paper ON traces(paper)")
+            db.execute("CREATE INDEX IF NOT EXISTS runs_paper ON analysis_runs(paper)")
+            # Preserve legacy results including those without a task ID;
+            # a synthetic archive key does not imply a matching trace.
+            for paper, raw in db.execute("SELECT id,result FROM papers WHERE result IS NOT NULL").fetchall():
+                result = json.loads(raw)
+                task = result.get("analysis_task_id") or f"legacy-{paper}"
+                db.execute("INSERT OR IGNORE INTO analysis_runs VALUES (?,?,?)",
+                           (task, paper, raw))
+        self._recover_deletions()
+        self._recover_imports()
 
     @contextmanager
     def connect(self):
-        with closing(sqlite3.connect(self.db)) as db, db:
+        with closing(sqlite3.connect(self.db, timeout=10)) as db, db:
             yield db
+
+    @staticmethod
+    def _json(obj):
+        return json.dumps(obj, ensure_ascii=False)
+
+    def _paper_path(self, paper):
+        if not isinstance(paper, str) or not re.fullmatch(r"[0-9a-f]{64}", paper):
+            raise TaskError("論文識別碼不合法")
+        return self.root / f"{paper}.pdf"
+
+    def _recover_deletions(self):
+        # Rename before committing DB deletion; after interruption, the DB
+        # is authoritative. A rolled-back DB means restore the original file.
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for tomb in self.root.glob(".delete-*.pdf"):
+                match = re.fullmatch(r"\.delete-([0-9a-f]{64})\.pdf", tomb.name)
+                if not match:
+                    continue
+                paper = match[1]
+                path = self._paper_path(paper)
+                exists = db.execute("SELECT 1 FROM papers WHERE id=?", (paper,)).fetchone()
+                if exists and not path.exists():
+                    tomb.replace(path)
+                else:
+                    tomb.unlink(missing_ok=True)
+
+    def _recover_imports(self):
+        # Only app-created pending transactions are automatically cleaned.
+        # Untracked legacy PDFs are moved to a recovery folder, not destroyed.
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for marker in self.root.glob(".import-*.pending"):
+                match = re.fullmatch(r"\.import-([0-9a-f]{64})\.pending", marker.name)
+                if not match:
+                    continue
+                paper = match[1]
+                path = self._paper_path(paper)
+                exists = db.execute("SELECT 1 FROM papers WHERE id=?", (paper,)).fetchone()
+                if not exists:
+                    path.unlink(missing_ok=True)
+                for temp in self.root.glob(f".import-{paper}-*.tmp"):
+                    temp.unlink(missing_ok=True)
+                marker.unlink(missing_ok=True)
+            # Staging files from an interrupted import before marker creation.
+            for temp in self.root.glob(".import-*.tmp"):
+                if re.fullmatch(r"\.import-[0-9a-f]{64}-[0-9a-f]{32}\.tmp", temp.name):
+                    temp.unlink(missing_ok=True)
+            known = {row[0] for row in db.execute("SELECT id FROM papers")}
+            for path in self.root.glob("*.pdf"):
+                if re.fullmatch(r"[0-9a-f]{64}\.pdf", path.name) and path.stem not in known:
+                    recovery = self.root / "recovery"
+                    recovery.mkdir(exist_ok=True)
+                    target = recovery / path.name
+                    if target.exists():
+                        target = recovery / f"{path.stem}-{uuid.uuid4().hex}.pdf"
+                    path.replace(target)
+
+    def read_pdf(self, paper):
+        path = self._paper_path(paper)
+        try:
+            raw = path.read_bytes()
+        except OSError as error:
+            raise TaskError("原始 PDF 缺失，請重新匯入同一份原始檔案") from error
+        if hashlib.sha256(raw).hexdigest() != paper:
+            raise TaskError("保存的 PDF 雜湊不符或檔案損毀，請重新匯入相同原始檔")
+        return raw
 
     def papers(self):
         with self.connect() as db:
@@ -727,54 +943,185 @@ class History:
     def load(self, paper):
         with self.connect() as db:
             row = db.execute("SELECT parsed, result FROM papers WHERE id=?", (paper,)).fetchone()
+        if row is None:
+            raise TaskError("找不到此論文，可能已被刪除")
         return tuple(json.loads(value) if value else None for value in row)
 
-    def ingest(self, raw, name, budget):
+    def ingest(self, raw, name, budget, *, persist_trace=False):
         paper = hashlib.sha256(raw).hexdigest()
-        with self.connect() as db:
-            existing = db.execute("SELECT 1 FROM papers WHERE id=?", (paper,)).fetchone()
-        if existing:
-            budget.record("PDF Processing", "load_cached_pdf", paper=paper)
+        path = self._paper_path(paper)
+        marker = self.root / f".import-{paper}.pending"
+        temporary = self.root / f".import-{paper}-{budget.id}.tmp"
+        new_paper = False
+        staged = False
+        try:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                existing = db.execute("SELECT 1 FROM papers WHERE id=?", (paper,)).fetchone()
+                if existing:
+                    try:
+                        self.read_pdf(paper)
+                    except TaskError:
+                        # Raw input already has the identity matching this row;
+                        # replace only the damaged/missing managed copy.
+                        budget.remaining()
+                        temporary.write_bytes(raw)
+                        budget.remaining()
+                        temporary.replace(path)
+                        budget.record("PDF Processing", "restore_pdf", paper=paper)
+                    else:
+                        budget.record("PDF Processing", "load_cached_pdf", paper=paper)
+                    if persist_trace:
+                        budget.record("Controller", "stop", reason="匯入完成")
+                        self._insert_trace(db, paper, budget)
+                    return paper
+                document = PDFProcessing().parse(raw, budget)
+                budget.remaining()
+                # Write a durable intent before the file is made visible.
+                marker.touch(exist_ok=False)
+                staged = True
+                temporary.write_bytes(raw)
+                budget.remaining()
+                db.execute("INSERT INTO papers VALUES (?, ?, ?, NULL)",
+                           (paper, name, self._json(document)))
+                new_paper = True
+                temporary.replace(path)
+                budget.remaining()
+                if persist_trace:
+                    budget.record("Controller", "stop", reason="匯入完成")
+                    self._insert_trace(db, paper, budget)
+            marker.unlink(missing_ok=True)
             return paper
-        document = PDFProcessing().parse(raw, budget)
-        path = self.root / f"{paper}.pdf"
-        temporary = self.root / f"{paper}-{budget.id}.tmp"
-        temporary.write_bytes(raw)
-        temporary.replace(path)
-        with self.connect() as db:
-            db.execute("INSERT OR IGNORE INTO papers VALUES (?, ?, ?, NULL)",
-                       (paper, name, json.dumps(document, ensure_ascii=False)))
-        return paper
+        except Exception:
+            # SQLite context has already rolled back. Only remove a newly
+            # managed copy if no committed paper exists.
+            if staged:
+                with self.connect() as db:
+                    exists = db.execute("SELECT 1 FROM papers WHERE id=?", (paper,)).fetchone()
+                if not exists and new_paper:
+                    path.unlink(missing_ok=True)
+                marker.unlink(missing_ok=True)
+            raise
+        finally:
+            temporary.unlink(missing_ok=True)
 
+    def _insert_trace(self, db, paper, budget):
+        db.execute("INSERT INTO traces VALUES (?, ?, ?)",
+                   (budget.id, paper, self._json(budget.trace)))
+
+    def _require_paper(self, db, paper):
+        if not db.execute("SELECT 1 FROM papers WHERE id=?", (paper,)).fetchone():
+            raise TaskError("找不到此論文，可能已被刪除")
+
+    def save_analysis(self, paper, result, budget, *, parsed=None):
+        """Commit result, previous-run archive and trace atomically."""
+        if result.get("analysis_task_id") != budget.id:
+            raise TaskError("分析結果與 trace 的任務 ID 不一致")
+        counts = accepted_counts(result.get("steps", []))
+        if (not budget.trace or budget.trace[-1].get("task") != budget.id
+                or budget.trace[-1].get("accepted_counts") != counts
+                or result.get("accepted_counts") != counts):
+            raise TaskError("分析統計與停止紀錄不一致")
+        raw = self._json(result)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._require_paper(db, paper)
+            db.execute("UPDATE papers SET result=? WHERE id=?", (raw, paper))
+            if parsed is not None:
+                db.execute("UPDATE papers SET parsed=? WHERE id=?", (self._json(parsed), paper))
+            db.execute("INSERT INTO analysis_runs VALUES (?,?,?)", (budget.id, paper, raw))
+            self._insert_trace(db, paper, budget)
+
+    def analysis_runs(self, paper):
+        with self.connect() as db:
+            return [(task, json.loads(raw)) for task, raw in db.execute(
+                "SELECT id,result FROM analysis_runs WHERE paper=? ORDER BY rowid DESC", (paper,))]
+
+    # Compatibility for old deterministic tests. Production UI uses
+    # save_analysis / save_answer, not these split legacy methods.
     def save_result(self, paper, result):
         with self.connect() as db:
+            self._require_paper(db, paper)
             db.execute("UPDATE papers SET result=? WHERE id=?",
-                       (json.dumps(result, ensure_ascii=False), paper))
+                       (self._json(result), paper))
 
-    def refresh_parse(self, paper, budget):
-        raw = (self.root / f"{paper}.pdf").read_bytes()
+    def refresh_parse(self, paper, budget, *, persist=True):
+        raw = self.read_pdf(paper)
         document = PDFProcessing().parse(raw, budget)
-        with self.connect() as db:
-            db.execute("UPDATE papers SET parsed=? WHERE id=?",
-                       (json.dumps(document, ensure_ascii=False), paper))
+        if persist:
+            with self.connect() as db:
+                self._require_paper(db, paper)
+                db.execute("UPDATE papers SET parsed=? WHERE id=?", (self._json(document), paper))
         return document
+
+    def save_answer(self, paper, analysis_task, step, question, answer, budget):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._require_paper(db, paper)
+            row = db.execute("SELECT result FROM papers WHERE id=?", (paper,)).fetchone()
+            current = json.loads(row[0]) if row[0] else {}
+            if current.get("analysis_task_id") != analysis_task or not analysis_task:
+                raise TaskError("分析版本已變更，請重新選擇步驟")
+            if not 0 <= step < len(current.get("steps", [])):
+                raise TaskError("所選步驟不存在")
+            db.execute("INSERT INTO chats (paper,step,question,answer,analysis_task,task_id) VALUES (?,?,?,?,?,?)",
+                       (paper, step, question, self._json(answer), analysis_task, budget.id))
+            self._insert_trace(db, paper, budget)
 
     def save_chat(self, paper, step, question, answer):
         with self.connect() as db:
-            db.execute("INSERT INTO chats VALUES (?, ?, ?, ?)",
-                       (paper, step, question, json.dumps(answer, ensure_ascii=False)))
+            self._require_paper(db, paper)
+            db.execute("INSERT INTO chats (paper,step,question,answer,analysis_task) VALUES (?,?,?,?,NULL)",
+                       (paper, step, question, self._json(answer)))
+
+    def chat_records(self, paper):
+        with self.connect() as db:
+            return [(task, step, question, json.loads(answer)) for task, step, question, answer in db.execute(
+                "SELECT analysis_task,step,question,answer FROM chats WHERE paper=? ORDER BY rowid", (paper,))]
+
+    def chat_records_with_trace(self, paper):
+        with self.connect() as db:
+            return [(task, step, question, json.loads(answer), trace_id)
+                    for task, step, question, answer, trace_id in db.execute(
+                "SELECT analysis_task,step,question,answer,task_id FROM chats WHERE paper=? ORDER BY rowid", (paper,))]
 
     def chats(self, paper):
-        with self.connect() as db:
-            return [(step, question, json.loads(answer)) for step, question, answer in db.execute(
-                "SELECT step, question, answer FROM chats WHERE paper=? ORDER BY rowid", (paper,))]
+        return [(step, question, answer) for _, step, question, answer in self.chat_records(paper)]
 
     def save_trace(self, paper, budget):
         with self.connect() as db:
-            db.execute("INSERT INTO traces VALUES (?, ?, ?)",
-                       (budget.id, paper, json.dumps(budget.trace, ensure_ascii=False)))
+            if paper is not None:
+                self._require_paper(db, paper)
+            self._insert_trace(db, paper, budget)
 
     def traces(self, paper):
         with self.connect() as db:
             return [(task, json.loads(events)) for task, events in db.execute(
-                "SELECT id, events FROM traces WHERE paper=? ORDER BY rowid DESC", (paper,))]
+                "SELECT id, events FROM traces WHERE paper IS ? ORDER BY rowid DESC", (paper,))]
+
+    def delete(self, paper):
+        """Delete one confirmed paper, its snapshots, chats, trace and raw PDF.
+
+        A tombstone makes the file/DB operation recoverable after an
+        interruption. No other paper is affected.
+        """
+        path = self._paper_path(paper)
+        tomb = self.root / f".delete-{paper}.pdf"
+        moved = False
+        try:
+            with self.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self._require_paper(db, paper)
+                if tomb.exists():
+                    raise TaskError("先前刪除尚未復原，請重新啟動系統")
+                if path.exists():
+                    path.replace(tomb)
+                    moved = True
+                for table, column in (("chats","paper"), ("traces","paper"),
+                                      ("analysis_runs","paper"), ("papers","id")):
+                    db.execute(f"DELETE FROM {table} WHERE {column}=?", (paper,))
+        except Exception:
+            if moved and tomb.exists():
+                tomb.replace(path)
+            raise
+        tomb.unlink(missing_ok=True)
